@@ -1,4 +1,4 @@
-﻿# Securing MCP Servers with Okta Cross App Access (XAA)
+# Securing MCP Servers with Okta Cross App Access (XAA)
 
 **Who is your AI agent acting for?** This repository is a working reference implementation of
 **enterprise-managed authorization for AI agents**. An AI agent calls an
@@ -46,7 +46,7 @@ sequenceDiagram
     User->>Agent: Sign in
     Agent->>Okta: OIDC Authorization Code + PKCE (private_key_jwt)
     Okta-->>Agent: ID token
-    Agent->>Okta: Token exchange: ID token â†’ ID-JAG (RFC 8693)
+    Agent->>Okta: Token exchange: ID token → ID-JAG (RFC 8693)
     Note over Okta: Checks the admin's resource connection:<br/>this agent, this MCP server, these scopes
     Okta-->>Agent: ID-JAG (5 min, aud = resource AS)
     Agent->>AS: JWT bearer grant with the ID-JAG (RFC 7523)
@@ -150,13 +150,13 @@ cover every ID-JAG check, discovery, per-tool scopes and the agent identity chai
 
 ### 2. Run it with your Okta org
 
-You need an Okta org with Cross App Access (**Directory â†’ AI Agents** visible in the Admin Console) and a
+You need an Okta org with Cross App Access (**Directory → AI Agents** visible in the Admin Console) and a
 super admin account. The full click-by-click guide, including PyCharm setup, is in
 **[docs/SETUP.md](docs/SETUP.md)**. In short:
 
 1. `uv run python scripts/gen_keys.py`: creates the agent's key pair.
 2. In Okta: register the **AI agent** (with that key), configure its linked sign-in app, register the
-   **MCP server** under *Applications and Resources â†’ MCP Servers*, enable **Cross App Access** on its
+   **MCP server** under *Applications and Resources → MCP Servers*, enable **Cross App Access** on its
    authorization server, and add a **resource connection** with the scopes you allow.
 3. Expose the two local servers over HTTPS (for example Cloudflare quick tunnels): Okta discovers the MCP
    server's authorization server from its URL.
@@ -176,7 +176,7 @@ PyCharm users: the `.run/` folder adds shared run configurations: **Start server
 
 | Try | How | Expected |
 |---|---|---|
-| Discovery | `python -m agent --probe` | `401` â†’ Protected Resource Metadata â†’ AS that accepts ID-JAGs |
+| Discovery | `python -m agent --probe` | `401` → Protected Resource Metadata → AS that accepts ID-JAGs |
 | Least privilege | the full run | `whoami` and `create_ticket` allowed, `update_salary_band` denied |
 | Enterprise policy | `python -m agent --scopes "profile:read tickets:write hr:write"` | Okta refuses the token exchange: the admin never allowed `hr:write` |
 | Kill switch | deactivate the resource connection in Okta, run again | Token exchange fails: no new tokens for that agent |
@@ -186,7 +186,7 @@ PyCharm users: the `.run/` folder adds shared run configurations: **Start server
 
 ```
 agent/            The AI agent (requesting app)
-  discovery.py      401 â†’ Protected Resource Metadata â†’ AS metadata
+  discovery.py      401 → Protected Resource Metadata → AS metadata
   okta_login.py     OIDC Authorization Code + PKCE, private_key_jwt or client secret
   xaa.py            Token exchange at Okta (ID-JAG) and JWT bearer grant at the resource AS
   mcp_calls.py      MCP client calls with the access token
@@ -268,14 +268,14 @@ Records created by tools (a ticket here) store the same agent ID and its issuer.
 | [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) | JWT access tokens (`at+jwt`) |
 | [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636) | PKCE |
 
-Okta documentation: [Cross App Access concepts](https://developer.okta.com/docs/concepts/xaa/) Â·
-[Add an MCP server](https://help.okta.com/oie/en-us/content/topics/ai-agents/ai-agent-mcp-server.htm) Â·
+Okta documentation: [Cross App Access concepts](https://developer.okta.com/docs/concepts/xaa/) ·
+[Add an MCP server](https://help.okta.com/oie/en-us/content/topics/ai-agents/ai-agent-mcp-server.htm) ·
 [Configure XAA for an MCP server](https://help.okta.com/oie/en-us/content/topics/ai-agents/ai-agent-mcp-server-xaa.htm)
 
 ## Troubleshooting
 
 The most common errors and their fixes are in [docs/SETUP.md](docs/SETUP.md#troubleshooting). For any denied
-token exchange, Okta's **Reports â†’ System Log** shows the exact reason.
+token exchange, Okta's **Reports → System Log** shows the exact reason.
 
 ## License
 
