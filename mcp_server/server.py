@@ -44,6 +44,7 @@ def create_server(settings: Settings | None = None, verifier: ResourceAsTokenVer
             "user": token.subject,
             "email": claims.get("email"),
             "agent_client_id": token.client_id,
+            "acting_agent": claims.get("act"),
             "scopes": token.scopes,
             "identity_provider": claims.get("idp"),
         }
@@ -52,12 +53,16 @@ def create_server(settings: Settings | None = None, verifier: ResourceAsTokenVer
     def create_ticket(title: str, description: str) -> dict:
         """Open an IT support ticket on behalf of the signed-in user."""
         token = authorize("create_ticket", "tickets:write")
+        actor = (token.claims or {}).get("act") or {}
         return {
             "ticket_id": f"TCK-{uuid.uuid4().hex[:6].upper()}",
             "title": title,
             "description": description,
             "requested_by": token.subject,
             "created_via_agent": token.client_id,
+            # The agent as the IdP identifies it, so the record can be traced in Okta's System Log
+            "created_via_agent_id": actor.get("sub"),
+            "agent_id_issuer": actor.get("iss"),
         }
 
     @mcp.tool()

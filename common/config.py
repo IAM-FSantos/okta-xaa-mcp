@@ -30,7 +30,16 @@ class Settings:
 
     # OIDC app linked to the AI agent: used only for the user's SSO login (Authorization Code + PKCE).
     okta_app_client_id: str = field(default_factory=lambda: _optional("OKTA_APP_CLIENT_ID"))
+    # Client authentication for that app: a client secret if set, otherwise private_key_jwt.
+    # The key defaults to the agent's key (add the same public JWK to the app in Okta).
     okta_app_client_secret: str = field(default_factory=lambda: _optional("OKTA_APP_CLIENT_SECRET"))
+    okta_app_private_key_path: str = field(
+        default_factory=lambda: _optional("OKTA_APP_PRIVATE_KEY_PATH")
+        or _optional("OKTA_AGENT_PRIVATE_KEY_PATH", "keys/agent_private.pem")
+    )
+    okta_app_key_id: str = field(
+        default_factory=lambda: _optional("OKTA_APP_KEY_ID") or _optional("OKTA_AGENT_KEY_ID")
+    )
     agent_redirect_uri: str = field(
         default_factory=lambda: _optional("AGENT_REDIRECT_URI", "http://localhost:8080/callback")
     )

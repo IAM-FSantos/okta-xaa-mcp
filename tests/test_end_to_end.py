@@ -85,13 +85,15 @@ def test_full_flow_with_per_tool_scopes(stack):
     idp, settings = stack
     found = discover(MCP_URL)
     id_jag = idp.id_jag(aud=found.issuer, client_id=CLIENT_ID, resource=found.resource,
-                        scope="profile:read tickets:write hr:write")
+                        scope="profile:read tickets:write hr:write",
+                        act={"sub": "wlp-agent-123", "sub_profile": "ai_agent web_app"})
     token = redeem_id_jag(settings, id_jag, token_endpoint=found.token_endpoint)
     assert token["scope"] == "profile:read tickets:write"
 
     results = {tool: (ok, out) for tool, ok, out in asyncio.run(run_demo_calls(MCP_URL, token["access_token"]))}
     assert results["whoami"][0] and "00u-test-user" in results["whoami"][1]
-    assert results["create_ticket"][0]
+    assert "wlp-agent-123" in results["whoami"][1]  # the IdP's agent identity reaches the tool
+    assert results["create_ticket"][0] and "wlp-agent-123" in results["create_ticket"][1]
     assert not results["update_salary_band"][0]
     assert "insufficient_scope" in results["update_salary_band"][1]
 

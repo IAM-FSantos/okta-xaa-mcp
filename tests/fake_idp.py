@@ -42,7 +42,7 @@ class FakeIdp:
         self._server.shutdown()
 
     def id_jag(self, *, aud: str, client_id: str, resource: str, scope: str, typ: str = "oauth-id-jag+jwt",
-               iss: str = FAKE_IDP_ISSUER, ttl: int = 300, key=None) -> str:
+               iss: str = FAKE_IDP_ISSUER, ttl: int = 300, key=None, act: dict | None = None) -> str:
         now = int(time.time())
         claims = {
             "iss": iss,
@@ -56,4 +56,6 @@ class FakeIdp:
             "iat": now,
             "exp": now + ttl,
         }
+        if act is not None:
+            claims["act"] = act
         return jwt.encode(claims, key or self.key, algorithm="RS256", headers={"kid": self.kid, "typ": typ})

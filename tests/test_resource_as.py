@@ -52,6 +52,13 @@ def test_metadata_advertises_id_jag(client):
     assert meta["issuer"] == AS_ISSUER
     assert "urn:ietf:params:oauth:grant-profile:id-jag" in meta["authorization_grant_profiles_supported"]
     assert JWT_BEARER_GRANT in meta["grant_types_supported"]
+    assert meta["authorization_endpoint"] == f"{AS_ISSUER}/authorize"
+
+
+def test_interactive_authorization_is_refused(client):
+    response = client.get("/authorize", params={"response_type": "code", "client_id": "x"})
+    assert response.status_code == 400
+    assert response.json()["error"] == "access_denied"
 
 
 def test_valid_id_jag_returns_audience_bound_token(client, idp):
@@ -62,7 +69,19 @@ def test_valid_id_jag_returns_audience_bound_token(client, idp):
     claims = jwt.decode(body["access_token"], options={"verify_signature": False})
     assert claims["aud"] == MCP_URL
     assert claims["sub"] == "00u-test-user"
-    assert claims["act"] == {"sub": CLIENT[0]}
+    assert claims["act"] == {"sub": CLIENT[0], "client_id": CLIENT[0]}  # no actor from the IdP
+
+
+def test_idp_actor_is_carried_into_access_token(client, idp):
+    okta_actor = {"sub": "wlp-agent-123", "sub_profile": "ai_agent web_app"}
+    body = _post(client, _grant(idp, act=okta_actor)).json()
+    claims = jwt.decode(body["access_token"], options={"verify_signature": False})
+    assert claims["act"] == {
+        "iss": FAKE_IDP_ISSUER,
+        "sub": "wlp-agent-123",
+        "sub_profile": "ai_agent web_app",
+        "client_id": CLIENT[0],
+    }
 
 
 def test_scopes_are_reduced_to_what_the_resource_allows(client, idp):

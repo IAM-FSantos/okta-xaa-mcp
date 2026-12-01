@@ -6,21 +6,15 @@ Step 3: ID-JAG   -> access token    (RFC 7523 JWT bearer grant at the resource's
 
 from __future__ import annotations
 
-import time
-import uuid
-from pathlib import Path
-
 import httpx
-import jwt
 
-from common.config import PROJECT_ROOT, Settings
-from common.keys import key_id, load_private_key
+from common.client_auth import client_assertion_params
+from common.config import Settings
 
 TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
 JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 ID_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:id_token"
 ID_JAG_TYPE = "urn:ietf:params:oauth:token-type:id-jag"
-CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
 
 class XaaError(RuntimeError):
@@ -32,24 +26,6 @@ class XaaError(RuntimeError):
             detail = response.text
         super().__init__(f"{step} failed ({response.status_code}) {detail}")
         self.response = response
-
-
-def _client_assertion(settings: Settings) -> str:
-    """private_key_jwt: the agent proves its identity to Okta with a signed JWT, not a shared secret."""
-    key_path = Path(settings.okta_agent_private_key_path)
-    if not key_path.is_absolute():
-        key_path = PROJECT_ROOT / key_path
-    key = load_private_key(key_path)
-    now = int(time.time())
-    claims = {
-        "iss": settings.okta_agent_client_id,
-        "sub": settings.okta_agent_client_id,
-        "aud": settings.okta_token_endpoint,
-        "iat": now,
-        "exp": now + 300,
-        "jti": str(uuid.uuid4()),
-    }
-    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": settings.okta_agent_key_id or key_id(key)})
 
 
 def request_id_jag(settings: Settings, id_token: str, *, audience: str, resource: str, scopes: list[str]) -> str:
@@ -64,8 +40,13 @@ def request_id_jag(settings: Settings, id_token: str, *, audience: str, resource
             "audience": audience,  # the resource authorization server's issuer
             "resource": resource,  # the MCP server
             "scope": " ".join(scopes),
-            "client_assertion_type": CLIENT_ASSERTION_TYPE,
-            "client_assertion": _client_assertion(settings),
+            # private_key_jwt: the agent proves its identity with a signed JWT, not a shared secret
+            **client_assertion_params(
+                settings.okta_agent_client_id,
+                settings.okta_token_endpoint,
+                settings.okta_agent_private_key_path,
+                settings.okta_agent_key_id,
+            ),
         },
         timeout=30,
     )

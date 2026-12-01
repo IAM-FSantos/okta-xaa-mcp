@@ -1,6 +1,9 @@
 [project]
 name = "okta-xaa-mcp"
 version = "0.1.0"
+description = "Reference implementation: securing MCP servers with Okta Cross App Access (XAA / ID-JAG)"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.165.0",

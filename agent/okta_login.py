@@ -17,6 +17,7 @@ import webbrowser
 import httpx
 import jwt
 
+from common.client_auth import client_assertion_params
 from common.config import Settings
 
 
@@ -90,12 +91,22 @@ def sign_in(settings: Settings) -> str:
         "code": callback["code"],
         "redirect_uri": settings.agent_redirect_uri,
         "code_verifier": verifier,
-        "client_id": settings.okta_app_client_id,
     }
     if settings.okta_app_client_secret:
-        data["client_secret"] = settings.okta_app_client_secret
+        data.update(client_id=settings.okta_app_client_id, client_secret=settings.okta_app_client_secret)
+    else:
+        # "JWT (JSON Web Token) assertion" in Okta = private_key_jwt
+        data.update(
+            client_assertion_params(
+                settings.okta_app_client_id,
+                settings.okta_token_endpoint,
+                settings.okta_app_private_key_path,
+                settings.okta_app_key_id,
+            )
+        )
     response = httpx.post(settings.okta_token_endpoint, data=data, timeout=30)
-    response.raise_for_status()
+    if response.status_code != 200:
+        raise RuntimeError(f"Okta code exchange failed ({response.status_code}): {response.text}")
     id_token = response.json()["id_token"]
 
     # Verify the ID token before using it as an identity assertion.

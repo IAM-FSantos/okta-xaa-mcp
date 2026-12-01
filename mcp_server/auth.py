@@ -62,9 +62,12 @@ def authorize(tool: str, required_scope: str) -> AccessToken:
     if token is None:
         raise ToolError("Unauthenticated")
 
+    actor = (token.claims or {}).get("act") or {}
     who = {
         "sub": token.subject,
         "client_id": token.client_id,
+        "agent_id": actor.get("sub"),  # the AI agent as the IdP identifies it (e.g. Okta's wlp... ID)
+        "agent_profile": actor.get("sub_profile"),
         "email": (token.claims or {}).get("email"),
         "tool": tool,
         "required_scope": required_scope,

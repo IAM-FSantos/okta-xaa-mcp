@@ -52,5 +52,7 @@ def key_id(key: rsa.RSAPrivateKey) -> str:
 
 def public_jwk(key: rsa.RSAPrivateKey, kid: str | None = None) -> dict:
     jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
+    # PyJWT adds "key_ops"; RFC 7517 says not to combine it with "use", and some IdPs reject it.
+    jwk.pop("key_ops", None)
     jwk.update({"kid": kid or key_id(key), "use": "sig", "alg": "RS256"})
     return jwk

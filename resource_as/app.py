@@ -44,6 +44,22 @@ def _oauth_error(error: IdJagError) -> JSONResponse:
     )
 
 
+def _actor_claim(id_jag_claims: dict, client_id: str) -> dict:
+    """Build the access token's `act` claim (RFC 8693 section 4.1).
+
+    Okta puts the AI agent's own identity in the ID-JAG's `act` claim, e.g.
+    {"sub": "wlp1...", "sub_profile": "ai_agent web_app"}. Carrying it through means every
+    downstream log names the agent exactly as the IdP does, so it can be matched to Okta's
+    System Log. `iss` scopes the actor's `sub`, and `client_id` is the agent's ID at this
+    resource. Any nested `act` (an earlier actor in a delegation chain) is kept as is.
+    """
+    idp_actor = id_jag_claims.get("act")
+    if not isinstance(idp_actor, dict) or "sub" not in idp_actor:
+        # The IdP did not name the actor: the authenticated client is the best we know.
+        return {"sub": client_id, "client_id": client_id}
+    return {"iss": id_jag_claims["iss"], **idp_actor, "client_id": client_id}
+
+
 def _authenticate_client(authorization: str | None, settings: Settings) -> str:
     """client_secret_basic authentication for the agent at the resource AS."""
     if not authorization or not authorization.lower().startswith("basic "):
@@ -82,6 +98,11 @@ def create_app(
     def metadata() -> dict:
         return {
             "issuer": issuer,
+            # Required by Okta when registering an external authorization server. With XAA the
+            # client must never send the user here, so the endpoint always refuses (see below).
+            "authorization_endpoint": f"{issuer}/authorize",
+            "response_types_supported": ["code"],
+            "code_challenge_methods_supported": ["S256"],
             "token_endpoint": f"{issuer}/token",
             "jwks_uri": f"{issuer}/jwks",
             "grant_types_supported": [JWT_BEARER_GRANT],
@@ -89,6 +110,19 @@ def create_app(
             "token_endpoint_auth_methods_supported": ["client_secret_basic"],
             "scopes_supported": list(settings.resource_allowed_scopes),
         }
+
+    @app.get("/authorize")
+    def authorize() -> JSONResponse:
+        # Enterprise-managed authorization: access is decided by the enterprise IdP (Okta) and
+        # proven with an ID-JAG at /token. There is no interactive consent at this server.
+        audit("resource_as", "authorize_request", "denied", reason="interactive authorization disabled")
+        return JSONResponse(
+            {
+                "error": "access_denied",
+                "error_description": "This server only accepts ID-JAGs (Cross App Access) at the token endpoint.",
+            },
+            status_code=400,
+        )
 
     @app.get("/jwks")
     def jwks() -> dict:
@@ -129,7 +163,7 @@ def create_app(
             "aud": settings.mcp_server_url,  # audience-bound to the MCP server (RFC 8707)
             "client_id": client_id,
             "scope": " ".join(grant.granted_scopes),
-            "act": {"sub": client_id},  # the agent acting on behalf of the user (RFC 8693)
+            "act": _actor_claim(grant.claims, client_id),  # who is acting for the user (RFC 8693)
             "idp": grant.claims["iss"],
             "iat": now,
             "exp": now + settings.access_token_ttl,
@@ -140,7 +174,8 @@ def create_app(
         access_token = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": kid, "typ": "at+jwt"})
 
         audit("resource_as", "token_request", "granted", sub=grant.subject, client_id=client_id,
-              scope=claims["scope"], id_jag_jti=grant.claims.get("jti"), access_token_jti=claims["jti"])
+              agent_id=claims["act"]["sub"], scope=claims["scope"], id_jag_jti=grant.claims.get("jti"),
+              access_token_jti=claims["jti"])
 
         # No refresh token: the agent goes back to Okta for a fresh ID-JAG, so the enterprise
         # policy is re-evaluated every time and revocation in Okta takes effect quickly.
