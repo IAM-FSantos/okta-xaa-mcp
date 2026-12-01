@@ -14,7 +14,7 @@ No static API keys. No consent screen for each app. One switch in Okta to stop a
 
 Tested end to end against a real Okta org. All tests also run **without** Okta.
 
-> Part 4 of my *Identity for the AI Era* series. The companion LinkedIn article walks through the design and a real run.
+> From my *Identity for the AI Era* series. The companion LinkedIn article walks through the design and a real run.
 
 ---
 
