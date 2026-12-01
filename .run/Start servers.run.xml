@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Start servers" type="CompoundRunConfigurationType">
+    <toRun name="1. Resource AS" type="PythonConfigurationType" />
+    <toRun name="2. MCP Server" type="PythonConfigurationType" />
+    <method v="2" />
+  </configuration>
+</component>
