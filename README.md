@@ -1,5 +1,7 @@
 # Securing MCP Servers with Okta Cross App Access (XAA)
 
+![Who is your agent acting for? The access token carries the user (sub) and the agent (act), issued through Okta Cross App Access](docs/img/cover.png)
+
 **Who is your AI agent acting for?** This repository is a working reference implementation of
 **enterprise-managed authorization for AI agents**. An AI agent calls an
 [MCP](https://modelcontextprotocol.io) server on behalf of a signed-in user, and:
