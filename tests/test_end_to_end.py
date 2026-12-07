@@ -1,7 +1,7 @@
-"""End-to-end without Okta: real resource AS + real MCP server, with a fake IdP issuing the ID-JAG.
+"""End-to-end without Okta: real resource AS + real MCP server over HTTPS, with a fake IdP issuing the ID-JAG.
 
 Covers everything after the Okta token exchange: discovery, ID-JAG redemption, per-tool scopes,
-and rejection of a token that was minted for a different resource.
+rejection of a token that was minted for a different resource, and TLS verification of both servers.
 """
 
 from __future__ import annotations
@@ -19,11 +19,12 @@ from agent.discovery import discover
 from agent.mcp_calls import run_demo_calls
 from agent.xaa import XaaError, redeem_id_jag
 from common.config import PROJECT_ROOT, Settings
+from common.tls import client_ssl_context, generate_local_ca
 from tests.fake_idp import FAKE_IDP_ISSUER, FakeIdp
 
 AS_PORT, MCP_PORT = 19000, 18000
-AS_ISSUER = f"http://localhost:{AS_PORT}"
-MCP_URL = f"http://localhost:{MCP_PORT}/mcp"
+AS_ISSUER = f"https://localhost:{AS_PORT}"
+MCP_URL = f"https://localhost:{MCP_PORT}/mcp"
 CLIENT_ID, CLIENT_SECRET = "hr-agent", "e2e-secret"
 
 
@@ -31,7 +32,7 @@ def _wait_until_up(url: str, timeout: float = 30) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            httpx.get(url, timeout=1)
+            httpx.get(url, timeout=1, verify=client_ssl_context())
             return
         except httpx.HTTPError:
             time.sleep(0.3)
@@ -40,6 +41,11 @@ def _wait_until_up(url: str, timeout: float = 30) -> None:
 
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
+    tls = generate_local_ca(tmp_path_factory.mktemp("tls"))
+    tls_env = {"TLS_CERT_FILE": str(tls.cert), "TLS_KEY_FILE": str(tls.key), "TLS_CA_FILE": str(tls.ca_cert)}
+    patch = pytest.MonkeyPatch()
+    for name, value in tls_env.items():
+        patch.setenv(name, value)  # this test process trusts the temporary CA
     idp = FakeIdp()
     env = {
         **os.environ,
@@ -60,7 +66,7 @@ def stack(tmp_path_factory):
     ]
     try:
         _wait_until_up(f"{AS_ISSUER}/jwks")
-        _wait_until_up(f"http://localhost:{MCP_PORT}/")
+        _wait_until_up(f"https://localhost:{MCP_PORT}/")
         settings = Settings(
             resource_as_client_id=CLIENT_ID,
             resource_as_client_secret=CLIENT_SECRET,
@@ -72,6 +78,7 @@ def stack(tmp_path_factory):
             p.terminate()
             p.wait(timeout=10)
         idp.close()
+        patch.undo()
 
 
 def test_discovery_from_401(stack):
@@ -111,5 +118,16 @@ def test_mcp_server_rejects_garbage_token(stack):
         MCP_URL,
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         headers={"Authorization": "Bearer not-a-real-token", "Accept": "application/json, text/event-stream"},
+        verify=client_ssl_context(),
     )
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("url", [MCP_URL, f"{AS_ISSUER}/jwks"])
+def test_servers_present_a_certificate_clients_verify(stack, url):
+    # Without the local CA, the certificate is untrusted: verification is on, never skipped.
+    with pytest.raises(httpx.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
+        httpx.get(url, timeout=5)
+    # Plain HTTP is not served on the same port.
+    with pytest.raises(httpx.HTTPError):
+        httpx.get(url.replace("https://", "http://"), timeout=5)

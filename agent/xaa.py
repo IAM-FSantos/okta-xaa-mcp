@@ -10,6 +10,7 @@ import httpx
 
 from common.client_auth import client_assertion_params
 from common.config import Settings
+from common.tls import client_ssl_context
 
 TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
 JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -49,6 +50,7 @@ def request_id_jag(settings: Settings, id_token: str, *, audience: str, resource
             ),
         },
         timeout=30,
+        verify=client_ssl_context(settings),
     )
     if response.status_code != 200:
         raise XaaError("Token exchange at Okta (ID token -> ID-JAG)", response)
@@ -65,6 +67,7 @@ def redeem_id_jag(settings: Settings, id_jag: str, *, token_endpoint: str) -> di
         data={"grant_type": JWT_BEARER_GRANT, "assertion": id_jag},
         auth=(settings.resource_as_client_id, settings.resource_as_client_secret),
         timeout=30,
+        verify=client_ssl_context(settings),
     )
     if response.status_code != 200:
         raise XaaError("JWT bearer grant at the resource AS (ID-JAG -> access token)", response)

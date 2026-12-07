@@ -19,6 +19,7 @@ import jwt
 
 from common.client_auth import client_assertion_params
 from common.config import Settings
+from common.tls import client_ssl_context
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -104,13 +105,15 @@ def sign_in(settings: Settings) -> str:
                 settings.okta_app_key_id,
             )
         )
-    response = httpx.post(settings.okta_token_endpoint, data=data, timeout=30)
+    response = httpx.post(
+        settings.okta_token_endpoint, data=data, timeout=30, verify=client_ssl_context(settings)
+    )
     if response.status_code != 200:
         raise RuntimeError(f"Okta code exchange failed ({response.status_code}): {response.text}")
     id_token = response.json()["id_token"]
 
     # Verify the ID token before using it as an identity assertion.
-    keys = jwt.PyJWKClient(f"{settings.okta_domain}/oauth2/v1/keys")
+    keys = jwt.PyJWKClient(f"{settings.okta_domain}/oauth2/v1/keys", ssl_context=client_ssl_context(settings))
     claims = jwt.decode(
         id_token,
         keys.get_signing_key_from_jwt(id_token).key,

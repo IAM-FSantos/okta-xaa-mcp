@@ -53,7 +53,7 @@ class Settings:
 
     # --- Resource authorization server (accepts ID-JAGs, issues MCP access tokens) ---
     resource_as_issuer: str = field(
-        default_factory=lambda: _optional("RESOURCE_AS_ISSUER", "http://localhost:9000").rstrip("/")
+        default_factory=lambda: _optional("RESOURCE_AS_ISSUER", "https://localhost:9000").rstrip("/")
     )
     resource_as_port: int = field(default_factory=lambda: int(_optional("RESOURCE_AS_PORT", "9000")))
     # The client ID / secret the agent uses at the resource AS. In Okta, this client ID goes in
@@ -74,9 +74,16 @@ class Settings:
 
     # --- MCP server (the protected resource) ---
     mcp_server_url: str = field(
-        default_factory=lambda: _optional("MCP_SERVER_URL", "http://localhost:8000/mcp").rstrip("/")
+        default_factory=lambda: _optional("MCP_SERVER_URL", "https://localhost:8000/mcp").rstrip("/")
     )
     mcp_server_port: int = field(default_factory=lambda: int(_optional("MCP_SERVER_PORT", "8000")))
+
+    # --- HTTPS for the two local servers (see common/tls.py) ---
+    # Certificate and key both servers serve. Set both to empty to serve plain HTTP.
+    tls_cert_file: str = field(default_factory=lambda: _optional("TLS_CERT_FILE", "keys/tls/localhost.pem"))
+    tls_key_file: str = field(default_factory=lambda: _optional("TLS_KEY_FILE", "keys/tls/localhost-key.pem"))
+    # Local CA the clients trust in addition to the public CAs (ignored if the file does not exist).
+    tls_ca_file: str = field(default_factory=lambda: _optional("TLS_CA_FILE", "keys/tls/ca.pem"))
 
     @property
     def idp_issuer(self) -> str:

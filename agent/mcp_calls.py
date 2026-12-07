@@ -8,6 +8,8 @@ import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from common.tls import client_ssl_context
+
 
 def _result_text(result) -> str:
     parts = []
@@ -18,7 +20,9 @@ def _result_text(result) -> str:
 
 async def run_demo_calls(mcp_url: str, access_token: str) -> list[tuple[str, bool, str]]:
     """Call each demo tool and return (tool, succeeded, output)."""
-    http_client = httpx2.AsyncClient(headers={"Authorization": f"Bearer {access_token}"}, timeout=30)
+    http_client = httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {access_token}"}, timeout=30, verify=client_ssl_context()
+    )
     calls = [
         ("whoami", {}),
         ("create_ticket", {"title": "Laptop won't boot", "description": "Opened by my AI assistant"}),

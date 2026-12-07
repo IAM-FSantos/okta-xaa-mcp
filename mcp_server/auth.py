@@ -11,6 +11,7 @@ from mcp.server.auth.provider import AccessToken
 from mcp.server.mcpserver.exceptions import ToolError
 
 from common.audit import audit
+from common.tls import client_ssl_context
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,9 @@ class ResourceAsTokenVerifier:
     def __init__(self, issuer: str, resource: str, jwks_uri: str | None = None):
         self.issuer = issuer
         self.resource = resource
-        self._jwks = jwt.PyJWKClient(jwks_uri or f"{issuer}/jwks", cache_keys=True, lifespan=600)
+        self._jwks = jwt.PyJWKClient(
+            jwks_uri or f"{issuer}/jwks", cache_keys=True, lifespan=600, ssl_context=client_ssl_context()
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         try:

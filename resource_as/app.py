@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse
 from common.audit import audit
 from common.config import PROJECT_ROOT, Settings, get_settings
 from common.keys import key_id, load_or_create_private_key, public_jwk
+from common.tls import client_ssl_context
 from resource_as.id_jag import IdJagError, SigningKeySource, validate_id_jag
 
 JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -87,7 +88,9 @@ def create_app(
     signing_key_path: Path = SIGNING_KEY_PATH,
 ) -> FastAPI:
     settings = settings or get_settings()
-    idp_keys = idp_keys or jwt.PyJWKClient(settings.idp_jwks_uri, cache_keys=True, lifespan=3600)
+    idp_keys = idp_keys or jwt.PyJWKClient(
+        settings.idp_jwks_uri, cache_keys=True, lifespan=3600, ssl_context=client_ssl_context(settings)
+    )
     signing_key = load_or_create_private_key(signing_key_path)
     kid = key_id(signing_key)
     issuer = settings.resource_as_issuer

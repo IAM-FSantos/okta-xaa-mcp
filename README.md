@@ -152,8 +152,9 @@ uv sync
 uv run pytest
 ```
 
-The 20 tests start the real authorization server and MCP server, with a **fake IdP** standing in for Okta. They
-cover every ID-JAG check, discovery, per-tool scopes and the agent identity chain.
+The 22 tests start the real authorization server and MCP server **over HTTPS** (with a throwaway local CA), and a
+**fake IdP** standing in for Okta. They cover every ID-JAG check, discovery, per-tool scopes, the agent identity
+chain and certificate verification.
 
 ### B. Run it end to end with your Okta org
 
@@ -177,16 +178,20 @@ flowchart LR
     S4 --> S5["5. Run the agent"]
 ```
 
-#### Step 1. Local keys and secret
+#### Step 1. Local keys, certificate and secret
 
 ```powershell
 Copy-Item .env.example .env                                    # macOS/Linux: cp .env.example .env
 uv run python scripts/gen_keys.py                              # the agent's key pair
+uv run python scripts/gen_tls_cert.py                          # the servers' HTTPS certificate
 uv run python -c "import secrets; print(secrets.token_urlsafe(32))"   # the resource AS client secret
 ```
 
 - `gen_keys.py` writes `keys/agent_private.pem` (git-ignored, never share it) and `keys/agent_public_jwk.json`
   (the public key for Okta). Copy the printed `OKTA_AGENT_KEY_ID=...` into `.env`.
+- `gen_tls_cert.py` writes a private local CA and a certificate for `localhost` to `keys/tls/` (git-ignored). Both
+  servers serve HTTPS with it, and the agent and servers trust that CA (`TLS_CA_FILE`) on top of the public CAs:
+  certificates are always verified, never skipped. See [HTTPS](#https) for details and options.
 - Put the random string in `.env` as `RESOURCE_AS_CLIENT_SECRET`.
 - When Okta asks for the public key, **open `keys/agent_public_jwk.json` and copy its single line**. Copying it
   from the console can break it (`Key 'use' must be 'sig'`).
@@ -218,11 +223,12 @@ In the Okta Admin Console, as a super admin:
 
 #### Step 3. Make the servers reachable, then start them
 
-Start two tunnels, each in its own terminal, and leave them running:
+Start two tunnels, each in its own terminal, and leave them running. The servers speak HTTPS, so the tunnels
+connect to them over HTTPS and verify their certificate against the local CA:
 
 ```powershell
-cloudflared tunnel --url http://localhost:8000    # the MCP server
-cloudflared tunnel --url http://localhost:9000    # the resource authorization server
+cloudflared tunnel --url https://localhost:8000 --origin-ca-pool keys/tls/ca.pem    # the MCP server
+cloudflared tunnel --url https://localhost:9000 --origin-ca-pool keys/tls/ca.pem    # the resource AS
 ```
 
 Each prints a `https://<random>.trycloudflare.com` URL. Put them in `.env`:
@@ -235,8 +241,8 @@ RESOURCE_AS_ISSUER=https://<tunnel-for-9000>
 Then start the two servers, each in its own terminal, and check discovery through the tunnel:
 
 ```powershell
-uv run python -m resource_as          # port 9000
-uv run python -m mcp_server           # port 8000
+uv run python -m resource_as          # https://localhost:9000
+uv run python -m mcp_server           # https://localhost:8000
 uv run python -m agent --probe        # discovery only, no sign-in
 ```
 
@@ -285,6 +291,9 @@ RESOURCE_AS_CLIENT_ID=hr-agent                      # step 4.5
 RESOURCE_AS_CLIENT_SECRET=...                       # step 1
 RESOURCE_ALLOWED_SCOPES=profile:read tickets:write hr:write
 MCP_SERVER_URL=https://<tunnel-for-8000>/mcp        # step 3
+TLS_CERT_FILE=keys/tls/localhost.pem                # step 1, gen_tls_cert.py
+TLS_KEY_FILE=keys/tls/localhost-key.pem
+TLS_CA_FILE=keys/tls/ca.pem
 ```
 
 The servers read `.env` only at startup: **restart both** after any change.
@@ -308,8 +317,28 @@ If a step fails, the agent prints which party refused and why. See [Troubleshoot
 Okta's **Reports → System Log**.
 
 PyCharm users: the `.run/` folder adds shared run configurations (**Start servers**, **3. Agent (full XAA flow)**,
-**Agent (discovery only)**, **Generate agent keys**, **All tests**). [docs/SETUP.md](docs/SETUP.md) is the same
+**Agent (discovery only)**, **Generate agent keys**, **Generate TLS certificate**, **All tests**). [docs/SETUP.md](docs/SETUP.md) is the same
 guide written for PyCharm.
+
+### HTTPS
+
+Both local servers serve HTTPS by default, on `https://localhost:9000` (resource AS) and
+`https://localhost:8000/mcp` (MCP server), with the certificate from `scripts/gen_tls_cert.py`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TLS_CERT_FILE` | `keys/tls/localhost.pem` | Certificate both servers present |
+| `TLS_KEY_FILE` | `keys/tls/localhost-key.pem` | Its private key |
+| `TLS_CA_FILE` | `keys/tls/ca.pem` | Extra CA the agent and servers trust, on top of the public CAs (Okta's certificate is verified as usual) |
+
+- **Browsers and curl** do not trust the local CA. Pass it explicitly (`curl --cacert keys/tls/ca.pem ...`), import
+  `keys/tls/ca.pem` into your OS trust store, or use [mkcert](https://github.com/FiloSottile/mkcert) and point the
+  three settings at its files.
+- **Plain HTTP**, for example behind a tunnel or proxy that terminates TLS: set `TLS_CERT_FILE` and `TLS_KEY_FILE`
+  to empty and use `http://` URLs for local runs. The servers refuse to start with an `https://localhost` URL and no
+  certificate, so a mismatch shows up at once.
+- The agent's sign-in callback stays on `http://localhost:8080/callback`: it never leaves the machine, and Okta
+  allows `http` for loopback redirect URIs.
 
 ### Things to try
 
@@ -335,8 +364,9 @@ resource_as/      The resource's authorization server
 mcp_server/       The protected MCP server
   server.py         Demo tools
   auth.py           Token verification, scope check per tool, audit
-common/           Config, keys, private_key_jwt client assertions, audit logging
+common/           Config, keys, private_key_jwt client assertions, audit logging, TLS (tls.py)
 scripts/          gen_keys.py: the agent's key pair and Okta-ready public JWK
+                  gen_tls_cert.py: local CA and localhost certificate for HTTPS
 tests/            Fake IdP, unit tests for each check, end-to-end tests with real servers
 docs/SETUP.md     Step-by-step PyCharm + Okta setup
 .run/             PyCharm run configurations
@@ -386,6 +416,8 @@ Records created by tools (a ticket here) store the same agent ID and its issuer.
 - **`private_key_jwt` everywhere at Okta**: no client secret for the sign-in or the token exchange.
 - **Interactive authorization is disabled at the resource.** `/authorize` exists because Okta requires the
   metadata field, but it always answers `access_denied`.
+- **HTTPS on every hop.** Both local servers serve TLS, and every client verifies certificates: the local CA is
+  added to the public CAs, verification is never turned off.
 - **DNS-rebinding protection stays on** for the MCP server; a public tunnel host is added explicitly.
 - **This is a reference implementation, not a product.** One client from `.env`, keys stored as files, no
   ID-JAG `jti` replay cache. In production: a client registry, keys in a KMS/HSM, replay tracking matched to your

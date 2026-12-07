@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from common.tls import client_ssl_context
+
 ID_JAG_PROFILE = "urn:ietf:params:oauth:grant-profile:id-jag"
 
 
@@ -34,7 +36,7 @@ def _metadata_url(issuer: str) -> str:
 
 
 def discover(mcp_url: str) -> Discovery:
-    with httpx.Client(timeout=15) as http:
+    with httpx.Client(timeout=15, verify=client_ssl_context()) as http:
         probe = http.post(
             mcp_url,
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},

@@ -23,10 +23,10 @@ where **Directory → AI Agents** is visible, plus a super admin account.
 3. Check the interpreter (bottom-right corner). If needed: **Settings → Project → Python Interpreter → Add
    Interpreter → Add Local Interpreter → Select existing** → `.venv\Scripts\python.exe`.
 4. **Settings → Tools → Python Integrated Tools → Default test runner: pytest.**
-5. Run **All tests**: 20 should pass, without Okta.
+5. Run **All tests**: 22 should pass, without Okta.
 
 Run configurations: `1. Resource AS`, `2. MCP Server`, `Start servers` (both), `3. Agent (full XAA flow)`,
-`Agent (discovery only)`, `Generate agent keys`, `All tests`.
+`Agent (discovery only)`, `Generate agent keys`, `Generate TLS certificate`, `All tests`.
 
 ## Part B: Local values
 
@@ -47,6 +47,10 @@ Copy the printed `OKTA_AGENT_KEY_ID=...` into `.env`.
 
 **B3.** Whenever Okta asks for the public key, open `keys/agent_public_jwk.json` and copy the whole line.
 Do not copy it from the console.
+
+**B4.** Run **Generate TLS certificate** (or `uv run python scripts/gen_tls_cert.py`). It writes a private local CA
+and a `localhost` certificate to `keys/tls/`. Both servers serve HTTPS with it, and the agent and servers trust the
+CA through `TLS_CA_FILE`. The defaults in `.env.example` already point at these files.
 
 ## Part C: Okta, part 1 (user, agent, sign-in app)
 
@@ -90,18 +94,19 @@ HTTPS addresses. Okta never sends user traffic to them; the agent does.
 winget install --id Cloudflare.cloudflared
 ```
 
-**D2.** Start two tunnels, each in its own terminal tab, and leave them running:
+**D2.** Start two tunnels, each in its own terminal tab, and leave them running. The servers speak HTTPS, so the
+tunnels connect over HTTPS and verify the certificate against the local CA:
 
 ```powershell
-cloudflared tunnel --url http://localhost:8000
+cloudflared tunnel --url https://localhost:8000 --origin-ca-pool keys/tls/ca.pem
 ```
 
 ```powershell
-cloudflared tunnel --url http://localhost:9000
+cloudflared tunnel --url https://localhost:9000 --origin-ca-pool keys/tls/ca.pem
 ```
 
 If PowerShell says `cloudflared` is not recognized, use the full path:
-`& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --url http://localhost:8000`.
+`& "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --url https://localhost:8000 --origin-ca-pool keys/tls/ca.pem`.
 
 **D3.** Put the two URLs in `.env`:
 
@@ -161,6 +166,9 @@ RESOURCE_AS_CLIENT_ID=hr-agent     # E5
 RESOURCE_AS_CLIENT_SECRET=...      # B1
 RESOURCE_ALLOWED_SCOPES=profile:read tickets:write hr:write
 MCP_SERVER_URL=https://<tunnel-for-8000>/mcp
+TLS_CERT_FILE=keys/tls/localhost.pem   # B4
+TLS_KEY_FILE=keys/tls/localhost-key.pem
+TLS_CA_FILE=keys/tls/ca.pem
 ```
 
 Restart **Start servers** after any `.env` change: the servers read it only at startup.
@@ -195,6 +203,10 @@ Restart **Start servers** after any `.env` change: the servers read it only at s
 | `ID-JAG client_id does not match` | E5 client ID ≠ `RESOURCE_AS_CLIENT_ID` |
 | Discovery gets `421` / `400` instead of `401` | Servers started before `.env` had the tunnel URLs: restart them |
 | Everything broke after restarting cloudflared | New tunnel URLs: update `.env`, restart the servers, update E1 |
+| Tunnel: `502 Bad Gateway`, or the probe fails through the tunnel | The tunnel must point at `https://localhost:...` with `--origin-ca-pool keys/tls/ca.pem` (D2) |
+| `keys/tls/localhost.pem not found` | Run **Generate TLS certificate** (B4) |
+| `CERTIFICATE_VERIFY_FAILED` | `TLS_CA_FILE` must be the CA that signed `TLS_CERT_FILE`; re-run B4 and restart the servers |
+| `... is https, but TLS_CERT_FILE and TLS_KEY_FILE are empty` | Set the TLS files, or use `http://` URLs for plain HTTP |
 | `Address already in use` | Stop old runs (Ctrl+F2) or check **Services** (Alt+8) |
 
 For any denied token exchange, **Reports → System Log** in Okta shows the exact reason.
