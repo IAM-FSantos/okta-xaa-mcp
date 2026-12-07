@@ -136,9 +136,14 @@ into its own access token, the tools and every audit line.
 
 ## Quick start
 
-### 1. Run it without Okta (2 minutes)
+There are two ways to run it:
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+| Path | Time | What you need |
+|---|---|---|
+| [A. Without Okta](#a-run-it-without-okta) | 2 minutes | Python 3.11+ and [uv](https://docs.astral.sh/uv/) |
+| [B. End to end with your Okta org](#b-run-it-end-to-end-with-your-okta-org) | 30 to 45 minutes | The above, plus an Okta org with Cross App Access and a tunnel tool |
+
+### A. Run it without Okta
 
 ```powershell
 git clone https://github.com/IAM-FSantos/okta-xaa-mcp.git
@@ -150,39 +155,171 @@ uv run pytest
 The 20 tests start the real authorization server and MCP server, with a **fake IdP** standing in for Okta. They
 cover every ID-JAG check, discovery, per-tool scopes and the agent identity chain.
 
-### 2. Run it with your Okta org
+### B. Run it end to end with your Okta org
 
-You need an Okta org with Cross App Access (**Directory → AI Agents** visible in the Admin Console) and a
-super admin account. The full click-by-click guide, including PyCharm setup, is in
-**[docs/SETUP.md](docs/SETUP.md)**. In short:
+**Before you start, check that you have:**
 
-1. `uv run python scripts/gen_keys.py`: creates the agent's key pair.
-2. In Okta: register the **AI agent** (with that key), configure its linked sign-in app, register the
-   **MCP server** under *Applications and Resources → MCP Servers*, enable **Cross App Access** on its
-   authorization server, and add a **resource connection** with the scopes you allow.
-3. Expose the two local servers over HTTPS (for example Cloudflare quick tunnels): Okta discovers the MCP
-   server's authorization server from its URL.
-4. Copy `.env.example` to `.env` and fill it in.
-5. Start the servers and the agent:
+- An Okta org where **Directory → AI Agents** is visible in the Admin Console (Cross App Access enabled), and a
+  super admin account.
+- [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) (or
+  ngrok) to give the two local servers public HTTPS URLs. On Windows:
+  `winget install --id Cloudflare.cloudflared`.
+- Step A done: `uv sync` run and the tests passing.
+
+The order matters: Okta needs the agent's public key first, and the MCP server must be **running and reachable**
+before you register it in Okta, because Okta reads its authorization server's metadata from the URL.
+
+```mermaid
+flowchart LR
+    S1["1. Local keys<br/>and secret"] --> S2["2. Okta: user,<br/>agent, sign-in app"]
+    S2 --> S3["3. Tunnels and<br/>servers running"]
+    S3 --> S4["4. Okta: MCP server,<br/>XAA, resource connection"]
+    S4 --> S5["5. Run the agent"]
+```
+
+#### Step 1. Local keys and secret
 
 ```powershell
-uv run python -m resource_as
-uv run python -m mcp_server
+Copy-Item .env.example .env                                    # macOS/Linux: cp .env.example .env
+uv run python scripts/gen_keys.py                              # the agent's key pair
+uv run python -c "import secrets; print(secrets.token_urlsafe(32))"   # the resource AS client secret
+```
+
+- `gen_keys.py` writes `keys/agent_private.pem` (git-ignored, never share it) and `keys/agent_public_jwk.json`
+  (the public key for Okta). Copy the printed `OKTA_AGENT_KEY_ID=...` into `.env`.
+- Put the random string in `.env` as `RESOURCE_AS_CLIENT_SECRET`.
+- When Okta asks for the public key, **open `keys/agent_public_jwk.json` and copy its single line**. Copying it
+  from the console can break it (`Key 'use' must be 'sig'`).
+
+#### Step 2. Okta: user, AI agent and sign-in app
+
+In the Okta Admin Console, as a super admin:
+
+1. **Test user.** **Directory → People → Add person.** Choose *Set by admin* for the password and untick
+   *User must change password on first login*. Use this user for the demo, not your admin account.
+2. **Register the AI agent.** **Directory → AI Agents → Register AI agent.**
+   - Name `HR Assistant Agent`, plus a description.
+   - User access and authentication: **Create a new OIDC app linked to this AI agent**.
+3. **The agent's credentials.** On the agent, open **Client registration**:
+   - **Okta-generated client ID**, client authentication **Public/private key**.
+   - **Add key** → paste `keys/agent_public_jwk.json` → **Save**.
+   - Copy the client ID into `.env` as `OKTA_AGENT_CLIENT_ID`.
+   - **Actions → Activate.**
+4. **The linked sign-in app.** **Applications and Resources → Applications** → the OIDC app created with the agent:
+   - **General → Edit:** grant type **Authorization Code**; sign-in redirect URI exactly
+     `http://localhost:8080/callback`.
+   - **Client Credentials:** client authentication **JWT (JSON Web Token) assertion**; tick **Require PKCE** if
+     shown. Under **Public keys**, if the agent's key is not listed, **Add key** → paste the same JWK.
+   - Copy the app's client ID into `.env` as `OKTA_APP_CLIENT_ID`. Leave `OKTA_APP_CLIENT_SECRET`,
+     `OKTA_APP_PRIVATE_KEY_PATH` and `OKTA_APP_KEY_ID` empty: the sign-in then uses the agent's key.
+   - **Assignments → Assign → Assign to People** → your test user.
+5. **Okta domain.** Put your org URL in `.env` as `OKTA_DOMAIN`, for example `https://acme.okta.com`.
+   Not the `-admin` URL, and not a custom authorization server URL (`/oauth2/default`).
+
+#### Step 3. Make the servers reachable, then start them
+
+Start two tunnels, each in its own terminal, and leave them running:
+
+```powershell
+cloudflared tunnel --url http://localhost:8000    # the MCP server
+cloudflared tunnel --url http://localhost:9000    # the resource authorization server
+```
+
+Each prints a `https://<random>.trycloudflare.com` URL. Put them in `.env`:
+
+```ini
+MCP_SERVER_URL=https://<tunnel-for-8000>/mcp
+RESOURCE_AS_ISSUER=https://<tunnel-for-9000>
+```
+
+Then start the two servers, each in its own terminal, and check discovery through the tunnel:
+
+```powershell
+uv run python -m resource_as          # port 9000
+uv run python -m mcp_server           # port 8000
+uv run python -m agent --probe        # discovery only, no sign-in
+```
+
+The probe must show a `401` with a `resource_metadata` URL, your `RESOURCE_AS_ISSUER` as the authorization
+server, and `Accepts ID-JAG: True`. Do not go on to step 4 until it does: Okta performs the same discovery.
+
+> Quick-tunnel URLs change every time cloudflared restarts. When they do, update `.env`, restart both servers and
+> update the MCP server's URL in Okta (step 4.1). Use a named tunnel or a static ngrok domain if you run the demo
+> often.
+
+#### Step 4. Okta: MCP server, Cross App Access and the resource connection
+
+1. **Register the MCP server.** **Applications and Resources → MCP Servers → Add custom MCP.** Name
+   `HR MCP Server`, a description, and **Resource identifier URL** = your `MCP_SERVER_URL`, exactly
+   (`https://<tunnel-for-8000>/mcp`). **Save.**
+2. **Its authorization server.** Okta discovers it from the URL: click **Configure** to review it. If it was not
+   discovered, **Add authorization server → External server** with your `RESOURCE_AS_ISSUER`.
+3. **Enable Cross App Access.** On the authorization server page: **Cross App Access → Configure**. Keep the
+   default subject format (Okta user ID). The form requires a tenant ID: any value works (for example
+   `hr-demo`); this project does not use it. **Save → Done and close.**
+4. **Check the status.** The MCP server must be **ACTIVE**. **INVALID** means Okta could not read the
+   authorization server's metadata: check that the tunnels and servers are running, and re-run the probe.
+5. **Add the resource connection (the admin's policy).** **Directory → AI Agents → HR Assistant Agent →
+   Resource connections → Add resource connection:**
+
+   | Field | Value |
+   |---|---|
+   | Resource type | MCP server → `HR MCP Server` |
+   | *HR Assistant Agent's client ID registered in HR MCP Server* | `hr-agent` (must equal `RESOURCE_AS_CLIENT_ID` in `.env`) |
+   | Scopes | `profile:read` and `tickets:write`. Leave out `hr:write` on purpose |
+
+Your `.env` should now look like this:
+
+```ini
+OKTA_DOMAIN=https://<your-org>.okta.com             # step 2.5
+OKTA_APP_CLIENT_ID=0oa...                           # step 2.4, the linked sign-in app
+OKTA_APP_CLIENT_SECRET=                             # empty: JWT assertion with the agent's key
+OKTA_APP_PRIVATE_KEY_PATH=
+OKTA_APP_KEY_ID=
+AGENT_REDIRECT_URI=http://localhost:8080/callback
+OKTA_AGENT_CLIENT_ID=0oa...                         # step 2.3, the AI agent
+OKTA_AGENT_PRIVATE_KEY_PATH=keys/agent_private.pem
+OKTA_AGENT_KEY_ID=...                               # step 1, printed by gen_keys.py
+RESOURCE_AS_ISSUER=https://<tunnel-for-9000>        # step 3
+RESOURCE_AS_CLIENT_ID=hr-agent                      # step 4.5
+RESOURCE_AS_CLIENT_SECRET=...                       # step 1
+RESOURCE_ALLOWED_SCOPES=profile:read tickets:write hr:write
+MCP_SERVER_URL=https://<tunnel-for-8000>/mcp        # step 3
+```
+
+The servers read `.env` only at startup: **restart both** after any change.
+
+#### Step 5. Run the full flow
+
+```powershell
 uv run python -m agent --show-tokens
 ```
 
-PyCharm users: the `.run/` folder adds shared run configurations: **Start servers**,
-**3. Agent (full XAA flow)**, **Agent (discovery only)**, **Generate agent keys** and **All tests**.
+1. A browser opens on Okta's sign-in page. Sign in as the **test user** (use a private window if your browser is
+   signed in as the admin). The agent receives the callback on `http://localhost:8080/callback`.
+2. The terminal then shows the five steps from [What a real run looks like](#what-a-real-run-looks-like):
+   discovery, sign-in, ID-JAG from Okta, access token from the resource AS, and the tool calls.
+3. **Expected result:** `whoami` and `create_ticket` **ALLOWED**, `update_salary_band` **DENIED** with
+   `insufficient_scope`.
+4. **Check the ID-JAG** printed by `--show-tokens`: `client_id` = `hr-agent`, `aud` = your `RESOURCE_AS_ISSUER`,
+   `resource` = your `MCP_SERVER_URL`, and an `act` claim naming the agent.
+
+If a step fails, the agent prints which party refused and why. See [Troubleshooting](#troubleshooting) and
+Okta's **Reports → System Log**.
+
+PyCharm users: the `.run/` folder adds shared run configurations (**Start servers**, **3. Agent (full XAA flow)**,
+**Agent (discovery only)**, **Generate agent keys**, **All tests**). [docs/SETUP.md](docs/SETUP.md) is the same
+guide written for PyCharm.
 
 ### Things to try
 
 | Try | How | Expected |
 |---|---|---|
-| Discovery | `python -m agent --probe` | `401` → Protected Resource Metadata → AS that accepts ID-JAGs |
+| Discovery | `uv run python -m agent --probe` | `401` → Protected Resource Metadata → AS that accepts ID-JAGs |
 | Least privilege | the full run | `whoami` and `create_ticket` allowed, `update_salary_band` denied |
-| Enterprise policy | `python -m agent --scopes "profile:read tickets:write hr:write"` | Okta refuses the token exchange: the admin never allowed `hr:write` |
-| Kill switch | deactivate the resource connection in Okta, run again | Token exchange fails: no new tokens for that agent |
-| Audit | open `logs/audit.jsonl` next to Okta's System Log | Same user ID and agent ID on both sides |
+| Enterprise policy | `uv run python -m agent --scopes "profile:read tickets:write hr:write"` | Okta refuses the token exchange: the admin never allowed `hr:write` |
+| Kill switch | in Okta, the resource connection's **⋮ → Deactivate connection**, then run again | Token exchange fails: no new tokens for that agent. **Activate connection** to restore |
+| Audit | open `logs/audit.jsonl` next to Okta's **Reports → System Log** | Same user ID and agent ID on both sides |
 
 ## Project layout
 
